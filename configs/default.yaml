@@ -1,0 +1,84 @@
+seed: 42
+device: "cuda"        # "cuda" | "cpu"
+
+data:
+  root: "./data"
+  train_csv: "train.csv"
+  test_csv: "test.csv"
+  id_cols: ["rally_uid"]          # keep
+  drop_cols: ["rally_id", "gamePlayerId", "gamePlayerOtherId", "let"]         # "match" will be kept for split; program canonizes anyway
+  group_key: "rally_uid"          # training/inference group by rally
+  time_key: "strickNumber"        # will be canonized to "stroke_number" automatically
+
+  # Your data columns - actual column names from dataset
+  # Total: 14 attributes = 5 numeric + 9 categorical (7 features + 2 labels) input
+  numeric_cols: ["scoreSelf","scoreOther","serveNumber","numberGame","strickNumber"]
+  categorical_cols:
+    ["sex", "serveId", "strickId","handId","strengthId","spinId","positionId",
+     "actionId","pointId"]  # Labels "actionId","pointId" ALSO used as input features!
+
+  # Label targets (y) - predict next stroke labels
+  labels:
+    action: "actionId"           # Predict next stroke's actionId
+    point: "pointId"             # Predict next stroke's pointId
+    server: "serverGetPoint"     # Predict next stroke's serverGetPoint
+
+  # Data preprocessing parameters
+  end_code: -1                   # Treat -1 as invalid/missing code (filtered out)
+  zero_code_as_category: true    # Keep 0 as valid category (e.g., in hand_id, strength_id)
+  # Note: Token index 0 is reserved for PADDING in sequences, not for unknown values
+
+  # Sequence modeling parameters
+  max_stroke: 16                  # Maximum number of historical strokes to use as input
+  min_stroke: 1                   # Minimum sequence length for training (data augmentation)
+  use_variable_length: true       # Randomly sample sequence length [min_stroke, max_stroke] during training
+
+split:
+  strategy: "group"
+  group_col: "match"   # will be canonized to "match_id"
+  test_size: 0.2
+  stratify_on: ""
+
+train:
+  epochs: 10
+  batch_size: 128
+  lr: 0.001
+  weight_decay: 0.00001
+  grad_clip_norm: 1.0
+  num_workers: 4
+  scheduler: "cosine"   # "cosine"|"onecycle"|"none"
+  warmup_epochs: 3
+  early_stop_patience: 5
+
+model:
+  # Stroke-level FTT encoder (processes individual strokes)
+  d_token: 128
+  n_blocks: 4
+  n_heads: 4
+  attention_dropout: 0.1
+  ffn_dropout: 0.1
+  residual_dropout: 0.1
+  ffn_hidden_factor: 2
+  last_layer_query_idx: [-1]        # Only apply last layer to CLS (saves computation)
+  kv_compression_ratio: null        # Linformer acceleration (optional)
+  kv_compression_sharing: null
+
+  # Temporal transformer (processes sequence of strokes)
+  n_temporal_blocks: 4              # Number of transformer blocks for temporal modeling
+  n_temporal_heads: 4               # Attention heads for temporal transformer
+  temporal_dropout: 0.1             # Dropout for temporal transformer
+  use_temporal_model: true          # Enable sequence modeling
+
+heads:
+  n_classes_action: 20  # actionId: PAD(0) + 19 actual classes (0-18 mapped to indices 1-19) = 20 total
+  n_classes_point: 11   # pointId: PAD(0) + 10 actual classes (0-9 mapped to indices 1-10) = 11 total
+  server_pos_weight: 1.0  # Positive class weight for binary server prediction
+
+loss:
+  w_action: 0.4
+  w_point: 0.4
+  w_server: 0.2
+  label_smoothing: 0.0
+
+log:
+  out_dir: "./artifacts"
