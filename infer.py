@@ -130,7 +130,8 @@ def main(cfg_path="configs/default.yaml"):
             out = model(x_num, x_cat, attention_mask)
             pred_action_idx = out["logits_action"].argmax(-1).cpu().numpy()  # token index
             pred_point_idx  = out["logits_point"].argmax(-1).cpu().numpy()   # token index
-            pred_server_p   = torch.sigmoid(out["logits_server"]).cpu().numpy()
+            pred_server_p = (out["logits_server"] > 0).long().cpu().numpy()
+            # pred_server_p   = torch.sigmoid(out["logits_server"]).cpu().numpy()
 
             uids = y["rally_uid"].cpu().numpy()
 

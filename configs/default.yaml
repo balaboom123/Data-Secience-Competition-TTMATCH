@@ -24,9 +24,10 @@ data:
     server: "serverGetPoint"     # Predict next stroke's serverGetPoint
 
   # Data preprocessing parameters
-  end_code: -1                   # Treat -1 as invalid/missing code (filtered out)
+  end_code: -1                   # Special marker for end-of-rally (now INCLUDED in vocabulary)
   zero_code_as_category: true    # Keep 0 as valid category (e.g., in hand_id, strength_id)
-  # Note: Token index 0 is reserved for PADDING in sequences, not for unknown values
+  # Note: Token index 0 is reserved for PADDING in batch collation only
+  # -1 (end_code) is now a valid category and gets its own token index in vocabulary
 
   # Sequence modeling parameters
   max_stroke: 16                  # Maximum number of historical strokes to use as input
@@ -40,14 +41,15 @@ split:
   stratify_on: ""
 
 train:
-  epochs: 10
+  epochs: 50
   batch_size: 128
   lr: 0.001
+  end_lr: 0.0000001
   weight_decay: 0.00001
   grad_clip_norm: 1.0
   num_workers: 4
   scheduler: "cosine"   # "cosine"|"onecycle"|"none"
-  warmup_epochs: 3
+  warmup_epochs: 5
   early_stop_patience: 5
 
 model:
@@ -70,8 +72,8 @@ model:
   use_temporal_model: true          # Enable sequence modeling
 
 heads:
-  n_classes_action: 20  # actionId: PAD(0) + 19 actual classes (0-18 mapped to indices 1-19) = 20 total
-  n_classes_point: 11   # pointId: PAD(0) + 10 actual classes (0-9 mapped to indices 1-10) = 11 total
+  n_classes_action: 21  # actionId: PAD(0) + 20 actual classes (-1,0-18 mapped to indices 1-20) = 21 total
+  n_classes_point: 12   # pointId: PAD(0) + 11 actual classes (-1,0-9 mapped to indices 1-11) = 12 total
   server_pos_weight: 1.0  # Positive class weight for binary server prediction
 
 loss:

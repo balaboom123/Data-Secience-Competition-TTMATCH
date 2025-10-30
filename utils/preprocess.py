@@ -35,16 +35,16 @@ def to_canonical_list(cols: List[str]) -> List[str]:
 
 def build_vocabs(df: pd.DataFrame, categorical_cols: List[str], end_code=-1, zero_code_as_category=True) -> Dict[str, Dict[str, int]]:
     """
-    Build vocabulary mappings for categorical columns WITHOUT UNK token.
+    Build vocabulary mappings for categorical columns INCLUDING end_code token.
 
     Direct mapping: original_id -> token_index
-    Token 0 is reserved for PADDING (used in collate_fn), not for unknown values.
-    All actual category values start from index 1.
+    Token 0 is reserved for PADDING (used in collate_fn for batch padding only).
+    All actual category values start from index 1, including end_code (-1).
 
     Args:
         df: DataFrame with categorical columns
         categorical_cols: List of column names to build vocabs for
-        end_code: Code to exclude from vocab (e.g., -1 for missing/invalid)
+        end_code: Special code for end-of-rally marker (e.g., -1), will be included in vocab
         zero_code_as_category: Whether to treat 0 as a valid category
 
     Returns:
@@ -56,8 +56,9 @@ def build_vocabs(df: pd.DataFrame, categorical_cols: List[str], end_code=-1, zer
             continue
         vals = df[c].astype("Int64").fillna(end_code).astype(int).to_numpy()
         uniq = np.unique(vals)
-        # Remove end_code from training vocab
-        uniq = uniq[uniq != end_code]
+
+        # INCLUDE end_code in vocab (it's semantically meaningful - marks end of rally)
+        # Only exclude 0 if specified
         if not zero_code_as_category and 0 in uniq:
             uniq = uniq[uniq != 0]
 
@@ -78,13 +79,14 @@ def encode_cats(df: pd.DataFrame, vocabs: Dict[str, Dict[str, int]], end_code=-1
     """
     Encode categorical columns using vocabulary mappings.
 
-    Values not in vocab are mapped to 0 (will be treated as padding/invalid).
+    Values not in vocab are mapped to 0 (PAD token - for batch padding only).
+    end_code (-1) is now included in vocab and will get its own token index.
     Cardinality includes the PAD token at index 0.
 
     Args:
         df: DataFrame with categorical columns
-        vocabs: Vocabulary mappings from build_vocabs
-        end_code: Code to treat as invalid/missing
+        vocabs: Vocabulary mappings from build_vocabs (now includes end_code)
+        end_code: Code for end-of-rally marker (now included in vocab)
 
     Returns:
         Tuple of (encoded_df, cardinalities_dict)
@@ -93,6 +95,9 @@ def encode_cats(df: pd.DataFrame, vocabs: Dict[str, Dict[str, int]], end_code=-1
     for c, vocab in vocabs.items():
         if c not in df.columns:
             continue
+        # Convert to string and map using vocab
+        # NaN values are filled with end_code, which is now in vocab
+        # Only truly unknown values (not in training data) will map to 0
         m = df[c].astype("Int64").fillna(end_code).astype(int).astype(str).map(vocab).fillna(0).astype(int)
         df[c] = m
         # Cardinality = max_token_index + 1 (to include PAD at index 0)

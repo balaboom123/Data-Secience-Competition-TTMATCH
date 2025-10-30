@@ -43,20 +43,22 @@ def main(cfg_path="configs/default.yaml"):
         if canon_c in df.columns and canon_c not in (group_key, time_key):
             df.drop(columns=[canon_c], inplace=True)
 
-    # Prepare sequences & filter end_code on label columns only
-    df = prepare_data(
-        df, group_key=group_key, time_key=time_key,
-        label_cols=[labels_map["action"], labels_map["point"], labels_map["server"]],
-        end_code=cfg["data"]["end_code"]
-    )
-
-    # Build vocab on training set cat columns only
+    # Build vocab on FULL dataset BEFORE filtering (to include -1 values)
+    # This ensures -1 appears in vocab even though it's filtered from training
     vocabs = build_vocabs(
         df, cat_cols,
         end_code=cfg["data"]["end_code"],
         zero_code_as_category=cfg["data"]["zero_code_as_category"]
     )
     save_vocabs(vocabs, os.path.join(out_dir, "vocab.json"))
+
+    # Prepare sequences & filter end_code on label columns only
+    # (This removes rows where labels=-1, but vocab already built with -1 included)
+    df = prepare_data(
+        df, group_key=group_key, time_key=time_key,
+        label_cols=[labels_map["action"], labels_map["point"], labels_map["server"]],
+        end_code=cfg["data"]["end_code"]
+    )
 
     # Encode categories
     df, cardinalities = encode_cats(df, vocabs, end_code=cfg["data"]["end_code"])
@@ -128,6 +130,11 @@ def main(cfg_path="configs/default.yaml"):
         n_temporal_heads=cfg["model"]["n_temporal_heads"],
         temporal_dropout=cfg["model"]["temporal_dropout"],
     ).to(device)
+
+    total_params = sum(p.numel() for p in model.parameters())
+    trainable_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    print(f"Total parameters: {total_params:,}")
+    print(f"Trainable parameters: {trainable_params:,}")
 
     # Loss / Optim / Sched
     loss_fn = MultiTaskLoss(

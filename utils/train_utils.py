@@ -11,7 +11,7 @@ class AverageMeter:
 
 def make_scheduler(optimizer, cfg):
     if cfg["scheduler"] == "cosine":
-        return torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=cfg["epochs"])
+        return torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=cfg["epochs"], eta_min=cfg["end_lr"])
     if cfg["scheduler"] == "onecycle":
         return torch.optim.lr_scheduler.OneCycleLR(
             optimizer, max_lr=cfg["lr"], total_steps=None, epochs=cfg["epochs"], steps_per_epoch=1
