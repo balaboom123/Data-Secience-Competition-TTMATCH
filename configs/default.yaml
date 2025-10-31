@@ -5,14 +5,15 @@ data:
   root: "./data"
   train_csv: "train.csv"
   test_csv: "test.csv"
+  val_csv: null                  # Optional validation CSV (set to null or "" to split from training data)
   id_cols: ["rally_uid"]          # keep
-  drop_cols: ["rally_id", "gamePlayerId", "gamePlayerOtherId", "let"]         # "match" will be kept for split; program canonizes anyway
+  drop_cols: ["rally_id"]         # "match" will be kept for split; program canonizes anyway
   group_key: "rally_uid"          # training/inference group by rally
   time_key: "strickNumber"        # will be canonized to "stroke_number" automatically
 
   # Your data columns - actual column names from dataset
-  # Total: 14 attributes = 5 numeric + 9 categorical (7 features + 2 labels) input
-  numeric_cols: ["scoreSelf","scoreOther","serveNumber","numberGame","strickNumber"]
+  # Total: 17 attributes = 8 numeric + 9 categorical (7 features + 2 labels) input
+  numeric_cols: ["scoreSelf","scoreOther","serveNumber","numberGame","strickNumber", "gamePlayerId", "gamePlayerOtherId", "let"]
   categorical_cols:
     ["sex", "serveId", "strickId","handId","strengthId","spinId","positionId",
      "actionId","pointId"]  # Labels "actionId","pointId" ALSO used as input features!
@@ -50,25 +51,29 @@ train:
   num_workers: 4
   scheduler: "cosine"   # "cosine"|"onecycle"|"none"
   warmup_epochs: 5
-  early_stop_patience: 5
+  early_stop_patience: 10
 
 model:
   # Stroke-level FTT encoder (processes individual strokes)
-  d_token: 128
+  d_token: 64
   n_blocks: 4
   n_heads: 4
-  attention_dropout: 0.1
-  ffn_dropout: 0.1
-  residual_dropout: 0.1
-  ffn_hidden_factor: 2
+  attention_dropout: 0.2
+  ffn_dropout: 0.2
+  residual_dropout: 0.2
+  ffn_hidden_factor: 4
   last_layer_query_idx: [-1]        # Only apply last layer to CLS (saves computation)
   kv_compression_ratio: null        # Linformer acceleration (optional)
   kv_compression_sharing: null
 
+  # Attention Pooling Compressor
+  use_attention_pooling: true
+  attention_pooling_d_out: 256
+
   # Temporal transformer (processes sequence of strokes)
   n_temporal_blocks: 4              # Number of transformer blocks for temporal modeling
   n_temporal_heads: 4               # Attention heads for temporal transformer
-  temporal_dropout: 0.1             # Dropout for temporal transformer
+  temporal_dropout: 0.2             # Dropout for temporal transformer
   use_temporal_model: true          # Enable sequence modeling
 
 heads:
@@ -80,7 +85,7 @@ loss:
   w_action: 0.4
   w_point: 0.4
   w_server: 0.2
-  label_smoothing: 0.0
+  label_smoothing: 0.2
 
 log:
-  out_dir: "./artifacts"
+  out_dir: "./result/exp"

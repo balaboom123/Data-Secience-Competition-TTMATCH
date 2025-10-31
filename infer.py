@@ -1,4 +1,4 @@
-import os, json, yaml
+import os, json, yaml, argparse
 import numpy as np
 import pandas as pd
 import torch
@@ -29,7 +29,7 @@ def _build_inverse_vocab(vocab: dict):
             pass
     return inv
 
-def main(cfg_path="configs/default.yaml"):
+def main(cfg_path):
     with open(cfg_path, "r", encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
 
@@ -116,6 +116,8 @@ def main(cfg_path="configs/default.yaml"):
         n_temporal_blocks=cfg["model"]["n_temporal_blocks"],
         n_temporal_heads=cfg["model"]["n_temporal_heads"],
         temporal_dropout=cfg["model"]["temporal_dropout"],
+        use_attention_pooling=cfg["model"]["use_attention_pooling"],
+        attention_pooling_d_out=cfg["model"]["attention_pooling_d_out"],
     ).to(device)
     model.load_state_dict(ckpt["model"])
     model.eval()
@@ -150,4 +152,7 @@ def main(cfg_path="configs/default.yaml"):
     print("Saved:", out_path)
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description="Run inference on test data")
+    parser.add_argument("--config", type=str, required=True, help="Path to config YAML file")
+    args = parser.parse_args()
+    main(args.config)

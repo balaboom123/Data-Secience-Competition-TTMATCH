@@ -50,6 +50,7 @@ class MultiTaskFTT(nn.Module):
             # Can be customized with attention_pooling_d_out parameter
             self.compressor = AttentionPoolingCompressor(
                 d_token=D,
+                n_heads=3,
                 d_out=attention_pooling_d_out
             )
             D_compressed = self.compressor.d_out

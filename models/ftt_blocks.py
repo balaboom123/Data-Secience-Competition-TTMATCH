@@ -325,45 +325,32 @@ class FTTBackbone(nn.Module):
 
 
 class AttentionPoolingCompressor(nn.Module):
-    """
-    Attention pooling layer that compresses N feature tokens into a single vector
-    using learnable attention weights, then concatenates with CLS token for richer representation.
-
-    This allows the model to automatically learn which feature tokens are important,
-    rather than relying solely on the CLS token or naive averaging.
-    """
-    def __init__(self, d_token: int, d_out: int = None):
-        """
-        Args:
-            d_token: Dimension of each token
-            d_out: Output dimension (default: 2 * d_token for [CLS + pooled features])
-        """
+    def __init__(self, d_token: int, n_heads: int = 4, d_out: int = None):
         super().__init__()
-        self.attn_proj = nn.Linear(d_token, 1)  # Learnable attention projection
-        self.d_out = d_out or (2 * d_token)     # Default output = 2D (CLS + pooled)
-        self.proj = nn.Linear(2 * d_token, self.d_out)
+        self.n_heads = n_heads
+        self.attn_proj = nn.Linear(d_token, n_heads)  # (B, N, H)
+        self.d_out = d_out or (d_token * (n_heads + 1))
+        self.proj = nn.Linear(d_token * (n_heads + 1), self.d_out)
 
     def forward(self, x_attr: torch.Tensor, x_cls: torch.Tensor) -> torch.Tensor:
-        """
-        Args:
-            x_attr: (B, N, D) - feature token embeddings (excluding CLS)
-            x_cls:  (B, D)    - CLS token embedding
+        B, N, D = x_attr.shape
 
-        Returns:
-            x_out:  (B, d_out) - compressed representation
-        """
-        # 1. Compute attention weights over tokens (softmax normalization)
-        attn_weights = torch.softmax(self.attn_proj(x_attr), dim=1)  # (B, N, 1)
+        # attention: (B, N, H)
+        attn_logits = self.attn_proj(x_attr)              # (B, N, H)
+        attn_weights = torch.softmax(attn_logits, dim=1)  # (B, N, H)
 
-        # 2. Weighted average of feature tokens
-        x_attr_pool = torch.sum(attn_weights * x_attr, dim=1)        # (B, D)
+        # Apply attention per head
+        pooled_list = []
+        for h in range(self.n_heads):
+            w = attn_weights[:, :, h].unsqueeze(-1)       # (B, N, 1)
+            pooled = torch.sum(w * x_attr, dim=1)         # (B, D)
+            pooled_list.append(pooled)
 
-        # 3. Concatenate CLS token with pooled features
-        x_concat = torch.cat([x_cls, x_attr_pool], dim=-1)           # (B, 2D)
-
-        # 4. Optional projection to control output dimension
-        x_out = self.proj(x_concat)                                  # (B, d_out)
+        # Final concat: [CLS] + all pooled heads
+        x_concat = torch.cat([x_cls] + pooled_list, dim=-1)  # (B, D * (H + 1))
+        x_out = self.proj(x_concat)
         return x_out
+
 
 
 class TemporalTransformer(nn.Module):

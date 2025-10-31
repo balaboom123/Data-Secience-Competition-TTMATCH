@@ -1,4 +1,4 @@
-import os, yaml, json, random
+import os, yaml, json, random, shutil
 import numpy as np
 import pandas as pd
 import torch
@@ -22,10 +22,13 @@ def main(cfg_path="configs/default.yaml"):
     device = torch.device(cfg["device"] if torch.cuda.is_available() else "cpu")
     out_dir = cfg["log"]["out_dir"]; os.makedirs(out_dir, exist_ok=True)
 
-    # Load & canonicalize
+    # Copy config file to output directory for inference
+    shutil.copy(cfg_path, os.path.join(out_dir, "config.yaml"))
+
+    # Load & canonicalize training data
     train_csv = os.path.join(cfg["data"]["root"], cfg["data"]["train_csv"])
-    df = pd.read_csv(train_csv)
-    df = canonicalize_cols(df)
+    df_train = pd.read_csv(train_csv)
+    df_train = canonicalize_cols(df_train)
 
     group_key = to_canonical_name(cfg["data"]["group_key"])
     time_key  = to_canonical_name(cfg["data"]["time_key"])
@@ -40,13 +43,13 @@ def main(cfg_path="configs/default.yaml"):
     # Drop cols (but keep group/time)
     for c in cfg["data"]["id_cols"] + cfg["data"]["drop_cols"]:
         canon_c = to_canonical_name(c)
-        if canon_c in df.columns and canon_c not in (group_key, time_key):
-            df.drop(columns=[canon_c], inplace=True)
+        if canon_c in df_train.columns and canon_c not in (group_key, time_key):
+            df_train.drop(columns=[canon_c], inplace=True)
 
-    # Build vocab on FULL dataset BEFORE filtering (to include -1 values)
+    # Build vocab on training data BEFORE filtering (to include -1 values)
     # This ensures -1 appears in vocab even though it's filtered from training
     vocabs = build_vocabs(
-        df, cat_cols,
+        df_train, cat_cols,
         end_code=cfg["data"]["end_code"],
         zero_code_as_category=cfg["data"]["zero_code_as_category"]
     )
@@ -54,32 +57,69 @@ def main(cfg_path="configs/default.yaml"):
 
     # Prepare sequences & filter end_code on label columns only
     # (This removes rows where labels=-1, but vocab already built with -1 included)
-    df = prepare_data(
-        df, group_key=group_key, time_key=time_key,
+    df_train = prepare_data(
+        df_train, group_key=group_key, time_key=time_key,
         label_cols=[labels_map["action"], labels_map["point"], labels_map["server"]],
         end_code=cfg["data"]["end_code"]
     )
 
     # Encode categories
-    df, cardinalities = encode_cats(df, vocabs, end_code=cfg["data"]["end_code"])
+    df_train, cardinalities = encode_cats(df_train, vocabs, end_code=cfg["data"]["end_code"])
 
-    # Group split
-    split_col = to_canonical_name(cfg["split"]["group_col"])
-    if cfg["split"]["strategy"] == "group" and split_col in df.columns:
-        groups = df[split_col].values
-        uniq = np.unique(groups)
-        np.random.shuffle(uniq)
-        n_val = int(max(1, len(uniq) * cfg["split"]["test_size"]))
-        val_groups = set(uniq[:n_val])
-        tr_idx = [i for i, g in enumerate(groups) if g not in val_groups]
-        va_idx = [i for i, g in enumerate(groups) if g in val_groups]
+    # Check if external validation CSV is provided
+    val_csv_config = cfg["data"].get("val_csv")
+    use_external_val = val_csv_config is not None and val_csv_config != ""
+
+    if use_external_val:
+        # Load external validation data
+        val_csv = os.path.join(cfg["data"]["root"], val_csv_config)
+        if not os.path.exists(val_csv):
+            print(f"Warning: val_csv '{val_csv}' not found. Falling back to split from training data.")
+            use_external_val = False
+
+    if use_external_val:
+        print(f"Using external validation data from {val_csv}")
+        # Use all training data for training
+        df_tr = df_train.reset_index(drop=True)
+
+        # Load and process validation data
+        df_val = pd.read_csv(val_csv)
+        df_val = canonicalize_cols(df_val)
+
+        # Drop same columns as training
+        for c in cfg["data"]["id_cols"] + cfg["data"]["drop_cols"]:
+            canon_c = to_canonical_name(c)
+            if canon_c in df_val.columns and canon_c not in (group_key, time_key):
+                df_val.drop(columns=[canon_c], inplace=True)
+
+        # Prepare validation sequences (filter end_code on labels)
+        df_val = prepare_data(
+            df_val, group_key=group_key, time_key=time_key,
+            label_cols=[labels_map["action"], labels_map["point"], labels_map["server"]],
+            end_code=cfg["data"]["end_code"]
+        )
+
+        # Encode validation categories using training vocabs
+        df_va, _ = encode_cats(df_val, vocabs, end_code=cfg["data"]["end_code"])
+        df_va = df_va.reset_index(drop=True)
     else:
-        idx = np.arange(len(df)); np.random.shuffle(idx)
-        n_val = int(len(idx) * cfg["split"]["test_size"])
-        va_idx = idx[:n_val].tolist(); tr_idx = idx[n_val:].tolist()
+        # Split from training data
+        split_col = to_canonical_name(cfg["split"]["group_col"])
+        if cfg["split"]["strategy"] == "group" and split_col in df_train.columns:
+            groups = df_train[split_col].values
+            uniq = np.unique(groups)
+            np.random.shuffle(uniq)
+            n_val = int(max(1, len(uniq) * cfg["split"]["test_size"]))
+            val_groups = set(uniq[:n_val])
+            tr_idx = [i for i, g in enumerate(groups) if g not in val_groups]
+            va_idx = [i for i, g in enumerate(groups) if g in val_groups]
+        else:
+            idx = np.arange(len(df_train)); np.random.shuffle(idx)
+            n_val = int(len(idx) * cfg["split"]["test_size"])
+            va_idx = idx[:n_val].tolist(); tr_idx = idx[n_val:].tolist()
 
-    df_tr = df.iloc[tr_idx].reset_index(drop=True)
-    df_va = df.iloc[va_idx].reset_index(drop=True)
+        df_tr = df_train.iloc[tr_idx].reset_index(drop=True)
+        df_va = df_train.iloc[va_idx].reset_index(drop=True)
 
     # Datasets / loaders
     ds_tr = TTSequenceDataset(
@@ -129,6 +169,8 @@ def main(cfg_path="configs/default.yaml"):
         n_temporal_blocks=cfg["model"]["n_temporal_blocks"],
         n_temporal_heads=cfg["model"]["n_temporal_heads"],
         temporal_dropout=cfg["model"]["temporal_dropout"],
+        use_attention_pooling= cfg["model"]["use_attention_pooling"],
+        attention_pooling_d_out=cfg["model"]["attention_pooling_d_out"],
     ).to(device)
 
     total_params = sum(p.numel() for p in model.parameters())
