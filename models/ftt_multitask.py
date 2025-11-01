@@ -27,6 +27,7 @@ class MultiTaskFTT(nn.Module):
         # Attention pooling parameters
         use_attention_pooling: bool = True,
         attention_pooling_d_out: int = None,
+        n_heads_attn_pooling: int = 3
     ):
         super().__init__()
         self.use_temporal_model = use_temporal_model
@@ -50,7 +51,7 @@ class MultiTaskFTT(nn.Module):
             # Can be customized with attention_pooling_d_out parameter
             self.compressor = AttentionPoolingCompressor(
                 d_token=D,
-                n_heads=3,
+                n_heads=n_heads_attn_pooling,
                 d_out=attention_pooling_d_out
             )
             D_compressed = self.compressor.d_out

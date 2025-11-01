@@ -1,6 +1,8 @@
 from typing import Dict, Tuple
 import torch
 from torch.utils.data import DataLoader
+import csv
+import os
 
 class AverageMeter:
     def __init__(self): self.reset()
@@ -9,14 +11,87 @@ class AverageMeter:
     @property
     def avg(self): return (self.sum/self.cnt) if self.cnt>0 else 0.0
 
-def make_scheduler(optimizer, cfg):
-    if cfg["scheduler"] == "cosine":
-        return torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=cfg["epochs"], eta_min=cfg["end_lr"])
+class MetricsLogger:
+    """Logs training and validation metrics to a CSV file."""
+    def __init__(self, log_path: str):
+        self.log_path = log_path
+        self.fieldnames = [
+            "epoch", "lr",
+            "train_loss", "train_loss_action", "train_loss_point", "train_loss_server",
+            "val_f1_action", "val_f1_point", "val_auc_server", "val_score_combined"
+        ]
+        # Create file and write header
+        with open(self.log_path, 'w', newline='', encoding='utf-8') as f:
+            writer = csv.DictWriter(f, fieldnames=self.fieldnames)
+            writer.writeheader()
+
+    def log(self, metrics: Dict):
+        """Append metrics for one epoch."""
+        with open(self.log_path, 'a', newline='', encoding='utf-8') as f:
+            writer = csv.DictWriter(f, fieldnames=self.fieldnames)
+            writer.writerow(metrics)
+
+def make_scheduler(optimizer, cfg, steps_per_epoch=None):
+    """
+    Create learning rate scheduler with optional warmup.
+
+    Args:
+        optimizer: PyTorch optimizer
+        cfg: Training config dict with keys:
+            - scheduler: "cosine"|"onecycle"|"none"
+            - warmup_epochs: Number of warmup epochs (can be fractional)
+            - epochs: Total training epochs
+            - end_lr: Minimum learning rate for cosine scheduler
+            - lr: Initial/max learning rate
+        steps_per_epoch: Number of batches per epoch (required for per-step warmup)
+
+    Returns:
+        Scheduler or None
+    """
+    warmup_epochs = cfg.get("warmup_epochs", 0)
+    total_epochs = cfg["epochs"]
+
+    # No scheduler requested
+    if cfg["scheduler"] == "none":
+        return None
+
+    # OneCycle already has built-in warmup
     if cfg["scheduler"] == "onecycle":
         return torch.optim.lr_scheduler.OneCycleLR(
-            optimizer, max_lr=cfg["lr"], total_steps=None, epochs=cfg["epochs"], steps_per_epoch=1
+            optimizer, max_lr=cfg["lr"], total_steps=None,
+            epochs=total_epochs, steps_per_epoch=1
         )
-    return None
+
+    # Build main scheduler
+    main_scheduler = None
+    if cfg["scheduler"] == "cosine":
+        # Cosine annealing for remaining epochs after warmup
+        T_max = max(1, total_epochs - warmup_epochs)
+        main_scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+            optimizer, T_max=T_max, eta_min=cfg.get("end_lr", 0)
+        )
+
+    # No warmup needed
+    if warmup_epochs <= 0 or main_scheduler is None:
+        return main_scheduler
+
+    # Create warmup scheduler
+    # LinearLR starts from start_factor * base_lr and linearly increases to base_lr
+    warmup_scheduler = torch.optim.lr_scheduler.LinearLR(
+        optimizer,
+        start_factor=0.1,  # Start from 10% of base lr
+        end_factor=1.0,     # End at 100% of base lr
+        total_iters=warmup_epochs
+    )
+
+    # Concatenate warmup + main scheduler
+    scheduler = torch.optim.lr_scheduler.SequentialLR(
+        optimizer,
+        schedulers=[warmup_scheduler, main_scheduler],
+        milestones=[warmup_epochs]
+    )
+
+    return scheduler
 
 def move_batch(batch, device):
     x_num, x_cat, attention_mask, y = batch

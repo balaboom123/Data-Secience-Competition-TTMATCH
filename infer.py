@@ -118,6 +118,7 @@ def main(cfg_path):
         temporal_dropout=cfg["model"]["temporal_dropout"],
         use_attention_pooling=cfg["model"]["use_attention_pooling"],
         attention_pooling_d_out=cfg["model"]["attention_pooling_d_out"],
+        n_heads_attn_pooling=cfg["model"]["n_heads_attn_pooling"],
     ).to(device)
     model.load_state_dict(ckpt["model"])
     model.eval()

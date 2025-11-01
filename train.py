@@ -7,7 +7,7 @@ from torch.utils.data import DataLoader
 from utils.preprocess import canonicalize_cols, build_vocabs, save_vocabs, encode_cats, to_canonical_list, to_canonical_name
 from utils.dataset import TTSequenceDataset, prepare_data, collate_sequence_batch
 from utils.metrics import macro_f1_score, roc_auc_binary
-from utils.train_utils import train_one_epoch, make_scheduler
+from utils.train_utils import train_one_epoch, make_scheduler, MetricsLogger
 from models.ftt_multitask import MultiTaskFTT
 from models.losses import MultiTaskLoss
 
@@ -171,6 +171,7 @@ def main(cfg_path="configs/default.yaml"):
         temporal_dropout=cfg["model"]["temporal_dropout"],
         use_attention_pooling= cfg["model"]["use_attention_pooling"],
         attention_pooling_d_out=cfg["model"]["attention_pooling_d_out"],
+        n_heads_attn_pooling=cfg["model"]["n_heads_attn_pooling"],
     ).to(device)
 
     total_params = sum(p.numel() for p in model.parameters())
@@ -190,6 +191,9 @@ def main(cfg_path="configs/default.yaml"):
     )
     optim = torch.optim.AdamW(model.parameters(), lr=cfg["train"]["lr"], weight_decay=cfg["train"]["weight_decay"])
     sched = make_scheduler(optim, cfg["train"])
+
+    # Initialize metrics logger
+    metrics_logger = MetricsLogger(os.path.join(out_dir, "training_metrics.csv"))
 
     # Train loop + early stop (monitor F1a+F1p+AUC)
     best_score, patience = -1.0, 0
@@ -225,6 +229,23 @@ def main(cfg_path="configs/default.yaml"):
         f1p = macro_f1_score(yp, pp, cfg["heads"]["n_classes_point"])
         auc = roc_auc_binary(ys, ps)
         combo = 0.4*f1a + 0.4*f1p + 0.2*auc
+
+        # Get current learning rate
+        current_lr = optim.param_groups[0]['lr']
+
+        # Log metrics
+        metrics_logger.log({
+            "epoch": epoch,
+            "lr": current_lr,
+            "train_loss": tr_meter['loss'],
+            "train_loss_action": tr_meter['la'],
+            "train_loss_point": tr_meter['lp'],
+            "train_loss_server": tr_meter['ls'],
+            "val_f1_action": f1a,
+            "val_f1_point": f1p,
+            "val_auc_server": auc,
+            "val_score_combined": combo
+        })
 
         print(f"[{epoch:02d}] tr_loss={tr_meter['loss']:.4f} | F1(action)={f1a:.4f} F1(point)={f1p:.4f} AUC(server)={auc:.4f} | score={combo:.4f}")
 
