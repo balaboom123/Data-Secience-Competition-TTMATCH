@@ -4,7 +4,7 @@ import pandas as pd
 import torch
 from torch.utils.data import DataLoader
 
-from utils.preprocess import canonicalize_cols, build_vocabs, save_vocabs, encode_cats, to_canonical_list, to_canonical_name
+from utils.preprocess import canonicalize_cols, build_vocabs, save_vocabs, encode_cats, build_and_encode_cats, to_canonical_list, to_canonical_name
 from utils.dataset import TTSequenceDataset, prepare_data, collate_sequence_batch
 from utils.metrics import macro_f1_score, roc_auc_binary
 from utils.train_utils import train_one_epoch, make_scheduler, MetricsLogger
@@ -46,25 +46,27 @@ def main(cfg_path="configs/default.yaml"):
         if canon_c in df_train.columns and canon_c not in (group_key, time_key):
             df_train.drop(columns=[canon_c], inplace=True)
 
-    # Build vocab on training data BEFORE filtering (to include -1 values)
-    # This ensures -1 appears in vocab even though it's filtered from training
-    vocabs = build_vocabs(
-        df_train, cat_cols,
-        end_code=cfg["data"]["end_code"],
-        zero_code_as_category=cfg["data"]["zero_code_as_category"]
-    )
-    save_vocabs(vocabs, os.path.join(out_dir, "vocab.json"))
-
-    # Prepare sequences & filter end_code on label columns only
-    # (This removes rows where labels=-1, but vocab already built with -1 included)
-    df_train = prepare_data(
-        df_train, group_key=group_key, time_key=time_key,
+    # Prepare sequences with feature engineering & get expanded feature lists
+    # This will engineer features BEFORE filtering end_code rows
+    df_train, num_cols, cat_cols = prepare_data(
+        df_train,
+        group_key=group_key,
+        time_key=time_key,
         label_cols=[labels_map["action"], labels_map["point"], labels_map["server"]],
-        end_code=cfg["data"]["end_code"]
+        end_code=cfg["data"]["end_code"],
+        base_num_cols=num_cols,
+        base_cat_cols=cat_cols,
+        add_engineered=True,
+        return_feature_lists=True
     )
 
-    # Encode categories
-    df_train, cardinalities = encode_cats(df_train, vocabs, end_code=cfg["data"]["end_code"])
+    # Build vocabulary from training data (including new engineered features) and encode
+    df_train, cardinalities, vocabs = build_and_encode_cats(
+        df_train, cat_cols, end_code=cfg["data"]["end_code"]
+    )
+
+    # Save vocabulary for inference
+    save_vocabs(vocabs, os.path.join(out_dir, "vocab.json"))
 
     # Check if external validation CSV is provided
     val_csv_config = cfg["data"].get("val_csv")
@@ -92,11 +94,17 @@ def main(cfg_path="configs/default.yaml"):
             if canon_c in df_val.columns and canon_c not in (group_key, time_key):
                 df_val.drop(columns=[canon_c], inplace=True)
 
-        # Prepare validation sequences (filter end_code on labels)
-        df_val = prepare_data(
-            df_val, group_key=group_key, time_key=time_key,
+        # Prepare validation sequences with same feature engineering
+        df_val, _, _ = prepare_data(
+            df_val,
+            group_key=group_key,
+            time_key=time_key,
             label_cols=[labels_map["action"], labels_map["point"], labels_map["server"]],
-            end_code=cfg["data"]["end_code"]
+            end_code=cfg["data"]["end_code"],
+            base_num_cols=num_cols,
+            base_cat_cols=cat_cols,
+            add_engineered=True,
+            return_feature_lists=True
         )
 
         # Encode validation categories using training vocabs

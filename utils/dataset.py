@@ -57,16 +57,68 @@ def prepare_data(
     time_key: str,
     label_cols: list,
     end_code: int = -1,
+    base_num_cols: list = None,
+    base_cat_cols: list = None,
+    add_engineered: bool = True,
+    return_feature_lists: bool = False,
 ):
     """
     Sort by (group, time). Drop rows whose LABEL columns equal end_code.
-    Note: we only filter on label columns; -1 in other feature columns is allowed.
+    Optionally engineer new features and return expanded feature lists.
+
+    Args:
+        df: Input DataFrame
+        group_key: Column for grouping (e.g., 'rally_uid')
+        time_key: Column for temporal ordering (e.g., 'stroke_number')
+        label_cols: List of label columns to filter by end_code
+        end_code: Special code for end-of-rally marker (default: -1)
+        base_num_cols: Base numeric columns (for feature engineering)
+        base_cat_cols: Base categorical columns (for feature engineering)
+        add_engineered: Whether to add engineered features (default: True)
+        return_feature_lists: Whether to return expanded feature lists (default: False)
+
+    Returns:
+        If return_feature_lists=True: (df, num_cols, cat_cols)
+        Otherwise: df
     """
+    from .preprocess import engineer_features
+
+    # Sort by (group, time) first
     df = df.sort_values([group_key, time_key]).copy()
+
+    # Engineer features BEFORE filtering (to capture all temporal patterns)
+    if add_engineered:
+        df, new_num_cols, new_cat_cols = engineer_features(
+            df, group_key=group_key, time_key=time_key, end_code=end_code
+        )
+    else:
+        new_num_cols, new_cat_cols = [], []
+
+    # Filter rows where LABEL columns equal end_code
+    # Note: we only filter on label columns; -1 in other feature columns is allowed
     for col in label_cols:
         if col in df.columns:
             df = df[df[col] != end_code].copy()
     df = df.reset_index(drop=True)
+
+    if return_feature_lists:
+        num_cols = (base_num_cols or []) + new_num_cols
+        cat_cols = (base_cat_cols or []) + new_cat_cols
+
+        # De-duplicate while preserving order
+        def _uniq(xs):
+            seen = set()
+            out = []
+            for x in xs:
+                if x not in seen:
+                    out.append(x)
+                    seen.add(x)
+            return out
+
+        num_cols = _uniq(num_cols)
+        cat_cols = _uniq(cat_cols)
+        return df, num_cols, cat_cols
+
     return df
 
 

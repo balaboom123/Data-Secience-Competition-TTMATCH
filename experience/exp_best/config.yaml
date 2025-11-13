@@ -1,0 +1,92 @@
+seed: 42
+device: "cuda"        # "cuda" | "cpu"
+
+data:
+  root: "./data"
+  train_csv: "train.csv"
+  test_csv: "test.csv"
+  val_csv: "val.csv"                  # Optional validation CSV (set to null or "" to split from training data)
+  id_cols: ["rally_uid"]          # keep
+  drop_cols: ["rally_id"]         # "match" will be kept for split; program canonizes anyway
+  group_key: "rally_uid"          # training/inference group by rally
+  time_key: "strickNumber"        # will be canonized to "stroke_number" automatically
+
+  # Your data columns - actual column names from dataset
+  # Total: 17 attributes = 8 numeric + 9 categorical (7 features + 2 labels) input
+  numeric_cols: ["scoreSelf","scoreOther","serveNumber","numberGame","strickNumber", "gamePlayerId", "gamePlayerOtherId", "let"]
+  categorical_cols:
+    ["sex", "serveId", "strickId","handId","strengthId","spinId","positionId",
+     "actionId","pointId"]  # Labels "actionId","pointId" ALSO used as input features!
+
+  # Label targets (y) - predict next stroke labels
+  labels:
+    action: "actionId"           # Predict next stroke's actionId
+    point: "pointId"             # Predict next stroke's pointId
+    server: "serverGetPoint"     # Predict next stroke's serverGetPoint
+
+  # Data preprocessing parameters
+  end_code: -1                   # Special marker for end-of-rally (now INCLUDED in vocabulary)
+  zero_code_as_category: true    # Keep 0 as valid category (e.g., in hand_id, strength_id)
+  # Note: Token index 0 is reserved for PADDING in batch collation only
+  # -1 (end_code) is now a valid category and gets its own token index in vocabulary
+
+  # Sequence modeling parameters
+  max_stroke: 16                  # Maximum number of historical strokes to use as input
+  min_stroke: 1                   # Minimum sequence length for training (data augmentation)
+  use_variable_length: true       # Randomly sample sequence length [min_stroke, max_stroke] during training
+
+split:
+  strategy: "group"
+  group_col: "match"   # will be canonized to "match_id"
+  test_size: 0.0
+  stratify_on: ""
+
+train:
+  epochs: 70
+  batch_size: 256
+  lr: 0.0006
+  end_lr: 0.000001
+  weight_decay: 0.0005
+  grad_clip_norm: 1.0
+  num_workers: 4
+  scheduler: "cosine"   # "cosine"|"onecycle"|"none"
+  warmup_epochs: 12      # Linear warmup epochs (SequentialLR: LinearLR -> main scheduler)
+  early_stop_patience: 12
+
+model:
+  # Stroke-level FTT encoder (processes individual strokes)
+  d_token: 80
+  n_blocks: 2
+  n_heads: 4
+  attention_dropout: 0.1
+  ffn_dropout: 0.1
+  residual_dropout: 0.05
+  ffn_hidden_factor: 3
+  last_layer_query_idx: [-1]        # Only apply last layer to CLS (saves computation)
+  kv_compression_ratio: null        # Linformer acceleration (optional)
+  kv_compression_sharing: null
+
+  # Attention Pooling Compressor
+  use_attention_pooling: true
+  attention_pooling_d_out: 160
+  n_heads_attn_pooling: 1  # D = D * (H+1)
+
+  # Temporal transformer (processes sequence of strokes)
+  n_temporal_blocks: 3              # Number of transformer blocks for temporal modeling
+  n_temporal_heads: 4              # Attention heads for temporal transformer
+  temporal_dropout: 0.15             # Dropout for temporal transformer
+  use_temporal_model: true          # Enable sequence modeling
+
+heads:
+  n_classes_action: 21  # actionId: PAD(0) + 20 actual classes (-1,0-18 mapped to indices 1-20) = 21 total
+  n_classes_point: 12   # pointId: PAD(0) + 11 actual classes (-1,0-9 mapped to indices 1-11) = 12 total
+  server_pos_weight: 1.0  # Positive class weight for binary server prediction
+
+loss:
+  w_action: 1.5
+  w_point: 1.0
+  w_server: 0.8
+  label_smoothing: 0.02
+
+log:
+  out_dir: "./experience/exp_best"
